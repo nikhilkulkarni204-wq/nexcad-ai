@@ -1,14 +1,14 @@
-import importlib
 import sys
 
 PROJECT = r"C:\Projects\nexcad-ai"
 if PROJECT not in sys.path:
     sys.path.append(PROJECT)
 
-import nexcad.commands
-import nexcad.executor
-importlib.reload(nexcad.commands)  # pick up your edits without restarting
-importlib.reload(nexcad.executor)
+# forget previously loaded NEXCAD code, so the latest files are used
+for name in list(sys.modules):
+    if name == "nexcad" or name.startswith("nexcad."):
+        del sys.modules[name]
 
-nexcad.executor.create_shaft(diameter=20, length=100)
-print("Shaft created: diameter 20 mm, length 100 mm")
+import nexcad.panel
+
+nexcad.panel.show_panel()
