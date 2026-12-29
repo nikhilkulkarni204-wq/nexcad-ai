@@ -24,6 +24,17 @@ class ReplyCheckTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     check_reply(text, r)
 
+    def test_modify(self):
+        self.assertEqual(check_reply("make it 12 cm long", reply(None, 120, "modify")),
+                         ("set", None, 120))
+        for text, r in (("make it 10 mm longer", reply(None, 10, "modify")),
+                        ("increase length by 5", reply(None, 5, "modify")),
+                        ("make it long", reply(None, None, "modify")),
+                        ("change diameter to 25", reply(30, None, "modify"))):
+            with self.subTest(text=text):
+                with self.assertRaises(ValueError):
+                    check_reply(text, r)
+
 
 if __name__ == "__main__":
     unittest.main()

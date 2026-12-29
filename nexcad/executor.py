@@ -1,7 +1,9 @@
 """FreeCAD operations."""
+import math
+
 import FreeCAD as App
 
-from .commands import validate_shaft
+from .commands import validate_dimension, validate_plate, validate_shaft
 
 
 def create_shaft(diameter, length):
@@ -24,3 +26,84 @@ def create_shaft(diameter, length):
         Gui.ActiveDocument.ActiveView.viewIsometric()
         Gui.SendMsgToActiveView("ViewFit")
     return shaft
+
+
+def modify_shaft(shaft, diameter=None, length=None):
+    """Change an existing cylinder as one Undo step."""
+    if shaft.TypeId != "Part::Cylinder":
+        raise ValueError(f"{shaft.Label} is not a shaft")
+    if diameter is not None:
+        diameter = validate_dimension("diameter", diameter)
+    if length is not None:
+        length = validate_dimension("length", length)
+    doc = shaft.Document
+    doc.openTransaction("Modify shaft")
+    try:
+        if diameter is not None:
+            shaft.Radius = diameter / 2
+        if length is not None:
+            shaft.Height = length
+        doc.recompute()
+    except Exception:
+        doc.abortTransaction()
+        raise
+    doc.commitTransaction()
+
+
+def export_part(part, path):
+    """Write a part to a .step or .stl file."""
+    if path.lower().endswith((".step", ".stp")):
+        part.Shape.exportStep(path)
+    elif path.lower().endswith(".stl"):
+        import MeshPart
+        mesh = MeshPart.meshFromShape(
+            Shape=part.Shape, LinearDeflection=0.05, AngularDeflection=0.1)
+        mesh.write(path)
+    else:
+        raise ValueError("File name must end in .step or .stl")
+
+
+def create_plate(length, width, thickness, hole, edge):
+    """Plate with four through holes. Holes follow later edits to the plate."""
+    length, width, thickness, hole, edge = validate_plate(
+        length, width, thickness, hole, edge)
+    doc = App.ActiveDocument or App.newDocument("NexcadPart")
+    doc.openTransaction("Create plate")
+    try:
+        base = doc.addObject("Part::Box", "PlateBlank")
+        base.Length, base.Width, base.Height = length, width, thickness
+        near = f"{edge} mm"
+        far_x = f"{base.Name}.Length - {edge} mm"
+        far_y = f"{base.Name}.Width - {edge} mm"
+        holes = []
+        for x, y in ((near, near), (far_x, near), (near, far_y), (far_x, far_y)):
+            pin = doc.addObject("Part::Cylinder", "Hole")
+            pin.Radius = hole / 2
+            pin.setExpression("Height", f"{base.Name}.Height + 2 mm")
+            pin.setExpression(".Placement.Base.x", x)
+            pin.setExpression(".Placement.Base.y", y)
+            pin.Placement.Base.z = -1  # overshoot so the cut goes right through
+            if holes:  # editing the first hole's Radius changes all four
+                pin.setExpression("Radius", f"{holes[0].Name}.Radius")
+            holes.append(pin)
+        tool = doc.addObject("Part::Compound", "Holes")
+        tool.Links = holes
+        plate = doc.addObject("Part::Cut", "MountingPlate")
+        plate.Base, plate.Tool = base, tool
+        doc.recompute()
+        expected = (length * width - 4 * math.pi * (hole / 2) ** 2) * thickness
+        if not plate.Shape.isValid() or abs(plate.Shape.Volume - expected) > 0.01:
+            raise RuntimeError("The plate geometry failed its volume check")
+    except Exception:
+        doc.abortTransaction()
+        doc.recompute()
+        raise
+    doc.commitTransaction()
+
+    if App.GuiUp:
+        import FreeCADGui as Gui
+        for part in [base, tool] + holes:
+            part.ViewObject.Visibility = False
+        Gui.ActiveDocument.ActiveView.viewIsometric()
+        Gui.SendMsgToActiveView("ViewFit")
+    return plate

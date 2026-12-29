@@ -4,12 +4,19 @@ from concurrent.futures import ThreadPoolExecutor
 import FreeCADGui as Gui
 from PySide import QtCore, QtWidgets
 
-from .commands import USAGE, parse_command
-from .executor import create_shaft
+from .commands import USAGE, parse_command, parse_plate, parse_set, plate_warning
+from .executor import create_plate, create_shaft, export_part, modify_shaft
 from .interpreter import interpret
 
 PANEL_NAME = "NexcadPanel"
 WORKER = ThreadPoolExecutor(max_workers=1)  # keeps FreeCAD responsive
+
+
+def selected_part():
+    selection = Gui.Selection.getSelection()
+    if len(selection) != 1 or not hasattr(selection[0], "Shape"):
+        raise ValueError("Select exactly one part in the model tree first.")
+    return selection[0]
 
 
 class CommandPanel(QtWidgets.QDockWidget):
@@ -21,10 +28,14 @@ class CommandPanel(QtWidgets.QDockWidget):
         layout = QtWidgets.QVBoxLayout(body)
         self.entry = QtWidgets.QLineEdit()
         self.entry.setPlaceholderText("shaft d=20 l=100")
-        button = QtWidgets.QPushButton("Create")
+        button = QtWidgets.QPushButton("Run")
         self.message = QtWidgets.QLabel(USAGE)
         self.message.setWordWrap(True)
-        for widget in (self.entry, button, self.message):
+        step = QtWidgets.QPushButton("Export STEP")
+        stl = QtWidgets.QPushButton("Export STL")
+        step.clicked.connect(lambda: self.export("step"))
+        stl.clicked.connect(lambda: self.export("stl"))
+        for widget in (self.entry, button, self.message, step, stl):
             layout.addWidget(widget)
         layout.addStretch()
         self.setWidget(body)
@@ -40,16 +51,33 @@ class CommandPanel(QtWidgets.QDockWidget):
         text = self.entry.text().strip()
         if self.job:
             return
-        if text and not (text.lower().startswith("shaft") and "=" in text):
+        first = text.lower().split(" ")[0]
+        if text and not (first in ("shaft", "set", "plate") and "=" in text):
             self.message.setText("Asking the local AI...")
             self.job = WORKER.submit(interpret, text)
             self.timer.start(200)
             return
         try:
+            if first == "set":
+                diameter, length = parse_set(text)
+                shaft = selected_part()
+                modify_shaft(shaft, diameter, length)
+                self.message.setText(
+                    f"Changed {shaft.Label}: diameter {2 * shaft.Radius.Value:g} mm, "
+                    f"length {shaft.Height.Value:g} mm. Ctrl+Z undoes it.")
+                return
+            if first == "plate":
+                values = parse_plate(text)
+                plate = create_plate(*values)
+                self.message.setText(
+                    "Created {}: {:g} x {:g} x {:g} mm, four {:g} mm holes, centres "
+                    "{:g} mm from the edges.".format(plate.Label, *values)
+                    + plate_warning(values[3], values[4]))
+                return
             diameter, length = parse_command(text)
             shaft = create_shaft(diameter, length)
         except Exception as error:  # show every failure to the user
-            self.message.setText(f"Not created: {error}")
+            self.message.setText(f"Not done: {error}")
             return
         self.message.setText(
             f"Created {shaft.Label}: diameter {diameter:g} mm, length {length:g} mm")
@@ -60,14 +88,42 @@ class CommandPanel(QtWidgets.QDockWidget):
         self.timer.stop()
         job, self.job = self.job, None
         try:
-            diameter, length = job.result()
+            result = job.result()
         except Exception as error:
-            self.message.setText(f"Not created: {error}")
+            self.message.setText(f"Not done: {error}")
             return
-        self.entry.setText(f"shaft d={diameter:.10g} l={length:.10g}")
-        self.message.setText(
-            f"AI understood: diameter {diameter:g} mm, length {length:g} mm. "
-            "If correct, press Create.")
+        if result[0] == "plate":
+            command = "plate l={:.10g} w={:.10g} t={:.10g} h={:.10g} e={:.10g}".format(
+                *result[1:])
+            note = ("e is from each edge to the hole centre. Check, then press Run."
+                    + plate_warning(result[4], result[5]))
+        elif result[0] == "set":
+            command = "set" + "".join(
+                f" {key}={value:.10g}"
+                for key, value in zip("dl", result[1:]) if value is not None)
+            note = "Select the shaft, check the command, then press Run."
+        else:
+            command = "shaft d={:.10g} l={:.10g}".format(*result)
+            note = "Check the command, then press Run."
+        self.entry.setText(command)
+        self.message.setText(f"AI understood: {command}. {note}")
+
+    def export(self, kind):
+        try:
+            part = selected_part()
+            path, _ = QtWidgets.QFileDialog.getSaveFileName(
+                self, f"Export {part.Label}", QtCore.QStandardPaths.writableLocation(
+                    QtCore.QStandardPaths.DesktopLocation) + f"/{part.Label}.{kind}",
+                f"{kind.upper()} (*.{kind})")
+            if not path:
+                return
+            if not path.lower().endswith("." + kind):
+                path += "." + kind
+            export_part(part, path)
+        except Exception as error:
+            self.message.setText(f"Not exported: {error}")
+            return
+        self.message.setText(f"Exported {part.Label} to {path}")
 
 
 def show_panel():

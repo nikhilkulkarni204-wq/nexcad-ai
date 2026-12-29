@@ -3,14 +3,14 @@ import json
 import re
 import urllib.request
 
-from .commands import validate_shaft
+from .commands import validate_dimension, validate_plate
 
 MODEL = "qwen3.5:4b"
 URL = "http://localhost:11434/api/chat"
 SCHEMA = {
     "type": "object",
     "properties": {
-        "op": {"type": "string", "enum": ["shaft", "unsupported"]},
+        "op": {"type": "string", "enum": ["shaft", "modify", "unsupported"]},
         "diameter_mm": {"type": ["number", "null"]},
         "length_mm": {"type": ["number", "null"]},
     },
@@ -18,20 +18,22 @@ SCHEMA = {
 }
 PROMPT = (
     "Extract a CAD request. op is 'shaft' only for one new plain solid cylinder, "
-    "shaft, rod or pin. Holes, hollow parts, steps, threads, edits and other "
-    "shapes are 'unsupported'. Give values in mm (1 cm = 10, 1 inch = 25.4). "
+    "shaft, rod or pin. op is 'modify' only to change the diameter or length "
+    "of an existing shaft ('make it...', 'change...'); leave the unchanged "
+    "value null. Holes, hollow parts, steps, threads and other shapes are "
+    "'unsupported'. Give values in mm (1 cm = 10, 1 inch = 25.4). "
     "diameter is twice the radius. If the user did not state a value, use null. "
     "Never guess."
 )
 FACTORS = {"": 1, "mm": 1, "cm": 10, "m": 1000, "inch": 25.4, "inches": 25.4, '"': 25.4}
 
 
-def ask_model(text):
+def ask_model(text, prompt=PROMPT, schema=SCHEMA):
     body = json.dumps({
         "model": MODEL,
-        "messages": [{"role": "system", "content": PROMPT},
+        "messages": [{"role": "system", "content": prompt},
                      {"role": "user", "content": text}],
-        "format": SCHEMA,
+        "format": schema,
         "think": False,
         "stream": False,
         "keep_alive": "30m",
@@ -47,28 +49,97 @@ def ask_model(text):
 
 def check_reply(text, reply):
     """Accept the model's values only if they come from numbers the user typed."""
-    if reply.get("op") != "shaft":
+    op = reply.get("op")
+    if op not in ("shaft", "modify"):
         raise ValueError("Only a plain solid shaft is supported so far.")
     values = [reply.get("diameter_mm"), reply.get("length_mm")]
-    for name, value in zip(("diameter", "length"), values):
-        if value is None:
-            raise ValueError(f"What {name} do you want? Add it and try again.")
-    diameter, length = validate_shaft(*values)
-
     lower = text.lower()
+    if op == "modify":
+        if (re.search(r"\b(longer|shorter|thicker|thinner|wider|narrower|bigger|"
+                      r"smaller|more|less|by|double|twice|half|halve)\b", lower)
+                or (re.search(r"\b(increase|decrease|reduce|add)\b", lower)
+                    and not re.search(r"\bto\b", lower))):
+            raise ValueError("Give the new size, for example 'make it 120 mm long'.")
+        if values == [None, None]:
+            raise ValueError("What should the new diameter or length be?")
+    for name, value in zip(("diameter", "length"), values):
+        if value is None and op == "shaft":
+            raise ValueError(f"What {name} do you want? Add it and try again.")
+    diameter, length = [None if v is None else validate_dimension(name, v)
+                        for name, v in zip(("diameter", "length"), values)]
+
     found = [float(n) * FACTORS[u] for n, u in re.findall(
         r'(\d+(?:\.\d+)?)\s*(?:(mm|cm|m|inches|inch|")(?![a-z]))?', lower)]
     for name, value in (("diameter", diameter), ("length", length)):
+        if value is None:
+            continue
         options = [value]
         if name == "diameter" and "radius" in lower:
             options = [value / 2]
         match = next((n for n in found if any(abs(n - o) < 1e-6 for o in options)), None)
         if match is None:
             raise ValueError(f"Could not find the {name} in your text. "
-                             "State both diameter and length with numbers.")
+                             "State it with a number.")
         found.remove(match)  # one typed number cannot be used twice
+    if op == "modify":
+        return "set", diameter, length
     return diameter, length
 
 
+PLATE_FIELDS = ("length_mm", "width_mm", "thickness_mm",
+                "hole_diameter_mm", "edge_distance_mm")
+PLATE_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "op": {"type": "string", "enum": ["plate", "unsupported"]},
+        "hole_count": {"type": ["integer", "null"]},
+        **{name: {"type": ["number", "null"]} for name in PLATE_FIELDS},
+    },
+    "required": ["op", "hole_count", *PLATE_FIELDS],
+}
+PLATE_PROMPT = (
+    "Extract a CAD request. op is 'plate' only for a new flat rectangular plate "
+    "with round through holes at its four corners. Bends, slots, pockets, "
+    "countersinks, other hole positions or edits are 'unsupported'. In 'A x B x C' "
+    "A is length, B is width, C is thickness. edge_distance_mm is from each edge "
+    "to the hole centre. Give mm (1 cm = 10, 1 inch = 25.4). If the user did not "
+    "state a value, use null. Never guess."
+)
+
+
+def check_plate(text, reply):
+    lower = text.lower().replace("\u00d7", "x")
+    if reply.get("op") != "plate":
+        raise ValueError("Only a flat plate with four corner holes is supported.")
+    if reply.get("hole_count") != 4 or not re.search(r"\b(four|4)\b", lower):
+        raise ValueError("State that you want four holes.")
+    if re.search(r"\bm\d+\b", lower):
+        raise ValueError("Give the hole diameter in mm instead of a thread size.")
+    values = [reply.get(name) for name in PLATE_FIELDS]
+    labels = ("length", "width", "thickness", "hole diameter",
+              "edge distance (edge to hole centre)")
+    for label, value in zip(labels, values):
+        if value is None:
+            raise ValueError(f"What {label} do you want? Add it and try again.")
+    values = validate_plate(*values)
+
+    # remove the hole count, and copy a shared unit onto each part of A x B x C
+    lower = re.sub(r"\b4\s*(?:x\s*)?(?=(?:\d+(?:\.\d+)?\s*mm\s+)?holes)", "", lower)
+    lower = re.sub(r"(\d+(?:\.\d+)?)\s*x\s*(\d+(?:\.\d+)?)\s*x\s*(\d+(?:\.\d+)?)\s*(mm|cm|m|inches|inch)\b",
+                   r"\1 \4 x \2 \4 x \3 \4", lower)
+    found = [float(n) * FACTORS[u] for n, u in re.findall(
+        r'(\d+(?:\.\d+)?)\s*(?:(mm|cm|m|inches|inch|")(?![a-z]))?', lower)]
+    for index, (label, value) in enumerate(zip(labels, values)):
+        options = [value, value / 2] if index == 3 and "radius" in lower else [value]
+        match = next((n for n in found if any(abs(n - o) < 1e-6 for o in options)), None)
+        if match is None:
+            raise ValueError(f"Could not find the {label} in your text. "
+                             "State it with a number.")
+        found.remove(match)
+    return ("plate", *values)
+
+
 def interpret(text):
+    if re.search(r"\bplate\b", text.lower()):
+        return check_plate(text, ask_model(text, PLATE_PROMPT, PLATE_SCHEMA))
     return check_reply(text, ask_model(text))
