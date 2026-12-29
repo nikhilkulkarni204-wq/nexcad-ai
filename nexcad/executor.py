@@ -6,13 +6,26 @@ import FreeCAD as App
 from .commands import validate_dimension, validate_plate, validate_shaft
 
 
+GAP_MM = 10
+
+
+def free_x(doc):
+    """X position just right of every existing part (None if there are none)."""
+    right = [o.Shape.BoundBox.XMax for o in doc.Objects
+             if o.isDerivedFrom("Part::Feature") and not o.Shape.isNull()]
+    return max(right) + GAP_MM if right else None
+
+
 def create_shaft(diameter, length):
     """Create an editable cylindrical shaft along the Z axis (mm)."""
     diameter, length = validate_shaft(diameter, length)  # before touching the model
     doc = App.ActiveDocument or App.newDocument("NexcadPart")
     doc.openTransaction("Create shaft")  # makes it one Undo step
     try:
+        start = free_x(doc)
         shaft = doc.addObject("Part::Cylinder", "Shaft")
+        if start is not None:
+            shaft.Placement.Base.x = start + diameter / 2
         shaft.Radius = diameter / 2
         shaft.Height = length
         doc.recompute()
@@ -70,13 +83,16 @@ def create_plate(length, width, thickness, hole, edge):
     doc = App.ActiveDocument or App.newDocument("NexcadPart")
     doc.openTransaction("Create plate")
     try:
+        start = free_x(doc) or 0
         base = doc.addObject("Part::Box", "PlateBlank")
+        base.Placement.Base.x = start
         base.Length, base.Width, base.Height = length, width, thickness
         near = f"{edge} mm"
-        far_x = f"{base.Name}.Length - {edge} mm"
+        near_x = f"{base.Name}.Placement.Base.x + {edge} mm"
+        far_x = f"{base.Name}.Placement.Base.x + {base.Name}.Length - {edge} mm"
         far_y = f"{base.Name}.Width - {edge} mm"
         holes = []
-        for x, y in ((near, near), (far_x, near), (near, far_y), (far_x, far_y)):
+        for x, y in ((near_x, near), (far_x, near), (near_x, far_y), (far_x, far_y)):
             pin = doc.addObject("Part::Cylinder", "Hole")
             pin.Radius = hole / 2
             pin.setExpression("Height", f"{base.Name}.Height + 2 mm")

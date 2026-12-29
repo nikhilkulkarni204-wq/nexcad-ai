@@ -1,0 +1,27 @@
+"""Run once. Adds the NEXCAD AI button every time FreeCAD starts."""
+import os
+import sys
+
+import FreeCAD as App
+
+PROJECT = r"C:\Projects\nexcad-ai"
+
+folder = os.path.join(App.getUserAppDataDir(), "Mod", "NexcadAI")
+os.makedirs(folder, exist_ok=True)
+with open(os.path.join(folder, "InitGui.py"), "w", encoding="utf-8") as file:
+    file.write(
+        "import sys\n"
+        f"sys.path.append({PROJECT!r})\n"
+        "import nexcad.startup\n"
+        "nexcad.startup.install()\n")
+
+if PROJECT not in sys.path:
+    sys.path.append(PROJECT)
+for name in list(sys.modules):
+    if name == "nexcad" or name.startswith("nexcad."):
+        del sys.modules[name]
+
+import nexcad.startup
+
+nexcad.startup.install()
+print("NEXCAD AI button installed in", folder)

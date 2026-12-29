@@ -111,6 +111,9 @@ class CommandPanel(QtWidgets.QDockWidget):
     def export(self, kind):
         try:
             part = selected_part()
+            if not part.ViewObject.Visibility:
+                raise ValueError(f"{part.Label} is hidden. Select a visible part "
+                                 "(or press Space to show it).")
             path, _ = QtWidgets.QFileDialog.getSaveFileName(
                 self, f"Export {part.Label}", QtCore.QStandardPaths.writableLocation(
                     QtCore.QStandardPaths.DesktopLocation) + f"/{part.Label}.{kind}",
