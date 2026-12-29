@@ -1,0 +1,14 @@
+import importlib
+import sys
+
+PROJECT = r"C:\Projects\nexcad-ai"
+if PROJECT not in sys.path:
+    sys.path.append(PROJECT)
+
+import nexcad.commands
+import nexcad.executor
+importlib.reload(nexcad.commands)  # pick up your edits without restarting
+importlib.reload(nexcad.executor)
+
+nexcad.executor.create_shaft(diameter=20, length=100)
+print("Shaft created: diameter 20 mm, length 100 mm")
