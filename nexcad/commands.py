@@ -94,3 +94,60 @@ def parse_plate(text):
     if set(values) != set(PLATE_KEYS):
         raise ValueError(f"All five values are needed. {PLATE_USAGE}")
     return validate_plate(*(values[k] for k in PLATE_KEYS))
+
+
+KEY_KEYS = ("d", "l", "kw", "kd", "kl")
+KEY_NAMES = ("diameter", "length", "keyway width", "keyway depth", "keyway length")
+KEY_USAGE = "Type: shaft d=28 l=300 kw=8 kd=4 kl=50"
+# (diameter up to, key width, depth in shaft): parallel keys, DIN 6885 style
+USUAL_KEYS = ((8, 2, 1.2), (10, 3, 1.8), (12, 4, 2.5), (17, 5, 3), (22, 6, 3.5),
+              (30, 8, 4), (38, 10, 5), (44, 12, 5), (50, 14, 5.5), (58, 16, 6),
+              (65, 18, 7), (75, 20, 7.5))
+
+
+def usual_key(diameter):
+    if diameter > 6:
+        for limit, width, depth in USUAL_KEYS:
+            if diameter <= limit:
+                return width, depth
+    return None
+
+
+def key_note(diameter, width, depth):
+    size = usual_key(diameter)
+    if size and size != (width, depth):
+        return (f" Note: the usual keyway for this diameter is {size[0]:g} wide and "
+                f"{size[1]:g} deep. Check your design data book.")
+    return ""
+
+
+def validate_keyway(diameter, length, width, depth, key_length):
+    """One keyway open at the shaft end. depth is measured from the outer surface."""
+    values = [validate_dimension(n, v) for n, v in
+              zip(KEY_NAMES, (diameter, length, width, depth, key_length))]
+    diameter, length, width, depth, key_length = values
+    radius = diameter / 2
+    if width >= diameter or depth >= radius:
+        raise ValueError("The keyway must be narrower than the diameter and "
+                         "shallower than the radius")
+    if depth <= radius - math.sqrt(radius ** 2 - (width / 2) ** 2):
+        raise ValueError("The keyway is too shallow for its width")
+    if not width / 2 <= key_length < length:
+        raise ValueError("Keyway length must be at least half its width and "
+                         "shorter than the shaft")
+    return tuple(values)
+
+
+def parse_keyway(text):
+    words = re.sub(r"\s*=\s*", "=", text.strip().lower()).split()
+    if not words or words[0] != "shaft":
+        raise ValueError(KEY_USAGE)
+    values = {}
+    for word in words[1:]:
+        match = re.fullmatch(r"(d|l|kw|kd|kl)=(\d+(?:\.\d+)?)(?:mm)?", word)
+        if not match or match[1] in values:
+            raise ValueError(f"Cannot use '{word}'. {KEY_USAGE}")
+        values[match[1]] = float(match[2])
+    if set(values) != set(KEY_KEYS):
+        raise ValueError(f"All five values are needed. {KEY_USAGE}")
+    return validate_keyway(*(values[k] for k in KEY_KEYS))

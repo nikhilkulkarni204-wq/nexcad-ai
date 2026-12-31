@@ -4,8 +4,9 @@ from concurrent.futures import ThreadPoolExecutor
 import FreeCADGui as Gui
 from PySide import QtCore, QtWidgets
 
-from .commands import USAGE, parse_command, parse_plate, parse_set, plate_warning
-from .executor import (create_plate, create_shaft, export_part, is_plate,
+from .commands import (USAGE, key_note, parse_command, parse_keyway, parse_plate,
+                       parse_set, plate_warning)
+from .executor import (create_keyed_shaft, create_plate, create_shaft, export_part, is_plate,
                        modify_plate, modify_shaft)
 from .interpreter import interpret
 
@@ -86,6 +87,14 @@ class CommandPanel(QtWidgets.QDockWidget):
                     "{:g} mm from the edges.".format(plate.Label, *values)
                     + plate_warning(values[3], values[4]))
                 return
+            if first == "shaft" and "kw=" in text.lower().replace(" ", ""):
+                values = parse_keyway(text)
+                shaft = create_keyed_shaft(*values)
+                self.message.setText(
+                    "Created {}: diameter {:g}, length {:g} mm, keyway {:g} wide x "
+                    "{:g} deep x {:g} long.".format(shaft.Label, *values)
+                    + key_note(values[0], values[2], values[3]))
+                return
             diameter, length = parse_command(text)
             shaft = create_shaft(diameter, length)
         except Exception as error:  # show every failure to the user
@@ -104,7 +113,12 @@ class CommandPanel(QtWidgets.QDockWidget):
         except Exception as error:
             self.message.setText(f"Not done: {error}")
             return
-        if result[0] == "plate":
+        if result[0] == "keyshaft":
+            command = "shaft d={:.10g} l={:.10g} kw={:.10g} kd={:.10g} kl={:.10g}".format(
+                *result[1:])
+            note = ("Depth is from the outer surface. Check, then press Run."
+                    + key_note(result[1], result[3], result[4]))
+        elif result[0] == "plate":
             command = "plate l={:.10g} w={:.10g} t={:.10g} h={:.10g} e={:.10g}".format(
                 *result[1:])
             note = ("e is from each edge to the hole centre. Check, then press Run."

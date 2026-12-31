@@ -3,7 +3,8 @@ import json
 import re
 import urllib.request
 
-from .commands import validate_dimension, validate_plate
+from .commands import (usual_key, validate_dimension, validate_keyway,
+                       validate_plate)
 
 MODEL = "qwen3.5:4b"
 URL = "http://localhost:11434/api/chat"
@@ -29,8 +30,7 @@ FACTORS = {"": 1, "mm": 1, "cm": 10, "m": 1000, "inch": 25.4, "inches": 25.4, '"
 
 
 NOT_YET = {
-    "splines": r"splines?|spindles?", "keyways": r"key ?ways?|key ?slots?",
-    "threads": r"thread(s|ed)?", "grooves": r"groov(e|es|ed)",
+    "splines": r"splines?|spindles?", "threads": r"thread(s|ed)?", "grooves": r"groov(e|es|ed)",
     "stepped shafts": r"steps?|stepped", "slots": r"slots?",
     "chamfers": r"chamfer(s|ed)?", "fillets": r"fillet(s|ed)?",
     "pockets": r"pockets?", "hollow parts": r"hollow|tubes?|bores?",
@@ -220,8 +220,59 @@ def check_edit(text, reply):
     return "edit", changes
 
 
+KEY_FIELDS = ("diameter_mm", "length_mm", "keyway_width_mm",
+              "keyway_depth_mm", "keyway_length_mm")
+KEY_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "op": {"type": "string", "enum": ["keyshaft", "unsupported"]},
+        **{name: {"type": ["number", "null"]} for name in KEY_FIELDS},
+    },
+    "required": ["op", *KEY_FIELDS],
+}
+KEY_PROMPT = (
+    "Extract a CAD request. op is 'keyshaft' only for one new solid shaft with "
+    "one keyway at one end; anything else is 'unsupported'. length_mm is the "
+    "whole shaft, keyway_length_mm is the slot. Give mm (1 cm = 10, "
+    "1 inch = 25.4). If the user did not state a value, use null. Never guess."
+)
+KEYWAY = r"\bkey ?(way|slot)( slot)?\b"
+
+
+def check_keyway(text, reply):
+    lower = text.lower()
+    if reply.get("op") != "keyshaft" or re.search(
+            r"\bkey ?(ways|slots)\b|\b(two|both|middle|centre|center)\b", lower):
+        raise ValueError("I can make one keyway at one end of a plain shaft.")
+    values = [reply.get(name) for name in KEY_FIELDS]
+    labels = ("shaft diameter", "shaft length", "keyway width", "keyway depth",
+              "keyway length")
+    for label, value in zip(labels, values):
+        if value is None:
+            hint = ""
+            size = usual_key(values[0]) if values[0] else None
+            if size and label in ("keyway width", "keyway depth"):
+                hint = f" The usual size here is {size[0]:g} wide, {size[1]:g} deep."
+            raise ValueError(f"What {label} do you want?{hint} Add it and try again.")
+    values = validate_keyway(*values)
+    found = [float(n) * FACTORS[u] for n, u in re.findall(
+        r'(\d+(?:\.\d+)?)\s*(?:(mm|cm|m|inches|inch|")(?![a-z]))?', lower)]
+    for label, value in zip(labels, values):
+        options = [value, value / 2] if label == "shaft diameter" and "radius" in lower else [value]
+        match = next((n for n in found if any(abs(n - o) < 1e-6 for o in options)), None)
+        if match is None:
+            raise ValueError(f"Could not find the {label} in your text. "
+                             "State it with a number.")
+        found.remove(match)
+    check_all_used(found)
+    return ("keyshaft", *values)
+
+
 def interpret(text, plate_selected=False):
-    check_supported(text)
+    keyed = re.search(KEYWAY + r"|\bkey ?(ways|slots)\b", text.lower())
+    check_supported(re.sub(KEYWAY, "", text.lower()))
+    if keyed:
+        return check_keyway(text, ask_model(text, KEY_PROMPT, KEY_SCHEMA))
     new_part = re.search(r"^\s*(create|add)\b|\b(a|new)\b.*\b(plate|shaft|rod|pin)\b",
                          text.lower())
     if plate_selected and not new_part:

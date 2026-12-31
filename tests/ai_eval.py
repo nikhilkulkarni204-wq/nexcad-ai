@@ -24,6 +24,13 @@ CASES = [
     ("make a plate 100 x 60 mm with four 8 mm holes", None),
 ]
 CASES.append(("Design me a shaft of 300mm long 28 diemer on one end put 6 spindles of 80mm length 3 mm thickness and 4mm depth", None))
+CASES += [
+    ("make a shaft 28 mm diameter, 300 mm long, with a keyway 8 mm wide, 4 mm deep "
+     "and 50 mm long at one end", ("keyshaft", 28, 300, 8, 4, 50)),
+    ("120 mm long shaft of 20 dia with a 6 wide 3.5 deep keyway, keyway length 30",
+     ("keyshaft", 20, 120, 6, 3.5, 30)),
+    ("shaft 28 mm dia 300 long with a keyway", None),
+]
 PLATE_EDITS = [
     ("make it 140 mm long", ("edit", {"l": 140})),
     ("change the holes to 10 mm", ("edit", {"h": 10})),

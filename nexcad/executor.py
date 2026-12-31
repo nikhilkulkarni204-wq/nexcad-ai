@@ -3,7 +3,8 @@ import math
 
 import FreeCAD as App
 
-from .commands import validate_dimension, validate_plate, validate_shaft
+from .commands import (validate_dimension, validate_keyway, validate_plate,
+                       validate_shaft)
 
 
 GAP_MM = 10
@@ -169,3 +170,55 @@ def modify_plate(plate, changes):
         raise
     doc.commitTransaction()
     return plate_values(plate)
+
+
+def create_keyed_shaft(diameter, length, width, depth, key_length):
+    """Shaft along Z with one keyway open at the top end."""
+    diameter, length, width, depth, key_length = validate_keyway(
+        diameter, length, width, depth, key_length)
+    doc = App.ActiveDocument or App.newDocument("NexcadPart")
+    doc.openTransaction("Create keyed shaft")
+    try:
+        start = free_x(doc)
+        blank = doc.addObject("Part::Cylinder", "ShaftBlank")
+        blank.Radius, blank.Height = diameter / 2, length
+        if start is not None:
+            blank.Placement.Base.x = start + diameter / 2
+        floor = f"{blank.Name}.Placement.Base.x + {blank.Name}.Radius - {depth} mm"
+        inner = f"{blank.Name}.Height - {key_length - width / 2} mm"
+
+        slot = doc.addObject("Part::Box", "KeySlot")
+        slot.Length, slot.Width = depth + 1, width
+        slot.Height = key_length - width / 2 + 1  # overshoot the shaft end
+        slot.Placement.Base.y = -width / 2
+        slot.setExpression(".Placement.Base.x", floor)
+        slot.setExpression(".Placement.Base.z", inner)
+
+        nose = doc.addObject("Part::Cylinder", "KeyRound")
+        nose.Radius, nose.Height = width / 2, depth + 1
+        nose.Placement.Rotation = App.Rotation(App.Vector(0, 1, 0), 90)
+        nose.setExpression(".Placement.Base.x", floor)
+        nose.setExpression(".Placement.Base.z", inner)
+
+        tool = doc.addObject("Part::Fuse", "KeywayTool")
+        tool.Base, tool.Tool = slot, nose
+        shaft = doc.addObject("Part::Cut", "KeyedShaft")
+        shaft.Base, shaft.Tool = blank, tool
+        doc.recompute()
+        full = math.pi * (diameter / 2) ** 2 * length
+        if (not shaft.Shape.isValid() or len(shaft.Shape.Solids) != 1
+                or not 0 < shaft.Shape.Volume < full):
+            raise RuntimeError("The keyway geometry failed its check")
+    except Exception:
+        doc.abortTransaction()
+        doc.recompute()
+        raise
+    doc.commitTransaction()
+
+    if App.GuiUp:
+        import FreeCADGui as Gui
+        for part in (blank, slot, nose, tool):
+            part.ViewObject.Visibility = False
+        Gui.ActiveDocument.ActiveView.viewIsometric()
+        Gui.SendMsgToActiveView("ViewFit")
+    return shaft
