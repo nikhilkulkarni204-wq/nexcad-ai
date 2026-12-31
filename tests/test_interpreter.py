@@ -1,6 +1,6 @@
 import unittest
 
-from nexcad.interpreter import check_reply
+from nexcad.interpreter import check_reply, interpret
 
 
 def reply(d, l, op="shaft"):
@@ -34,6 +34,12 @@ class ReplyCheckTests(unittest.TestCase):
             with self.subTest(text=text):
                 with self.assertRaises(ValueError):
                     check_reply(text, r)
+
+    def test_never_drops_requirements(self):
+        with self.assertRaisesRegex(ValueError, "splines"):
+            interpret("Design me a shaft of 300mm long 28 diemer on one end put 6 spindles of 80mm length 3 mm thickness and 4mm depth")  # refused before the model is asked
+        with self.assertRaisesRegex(ValueError, "could not use"):
+            check_reply("shaft 28 dia 300 long with 6 things", reply(28, 300))
 
 
 if __name__ == "__main__":

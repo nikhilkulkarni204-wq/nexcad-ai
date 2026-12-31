@@ -41,19 +41,18 @@ def parse_command(text):
 
 
 def parse_set(text):
-    """Turn 'set d=25 l=120' (one or both) into (diameter or None, length or None)."""
+    """Turn 'set l=140 h=10' into {'l': 140.0, 'h': 10.0}."""
     words = re.sub(r"\s*=\s*", "=", text.strip().lower()).split()
-    help_text = "Type: set l=120  or  set d=25"
+    help_text = "Shaft: set d=25 l=120. Plate: set l=140 w=80 t=10 h=10 e=15."
     if len(words) < 2 or words[0] != "set":
         raise ValueError(help_text)
     values = {}
     for word in words[1:]:
-        match = re.fullmatch(r"(d|l)=(-?\d+(?:\.\d+)?)(?:mm)?", word)
+        match = re.fullmatch(r"([dlwthe])=(-?\d+(?:\.\d+)?)(?:mm)?", word)
         if not match or match[1] in values:
             raise ValueError(f"Cannot use '{word}'. {help_text}")
-        name = "diameter" if match[1] == "d" else "length"
-        values[match[1]] = validate_dimension(name, float(match[2]))
-    return values.get("d"), values.get("l")
+        values[match[1]] = validate_dimension(match[1], float(match[2]))
+    return values
 
 
 PLATE_KEYS = ("l", "w", "t", "h", "e")

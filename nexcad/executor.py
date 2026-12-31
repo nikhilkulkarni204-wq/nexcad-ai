@@ -123,3 +123,49 @@ def create_plate(length, width, thickness, hole, edge):
         Gui.ActiveDocument.ActiveView.viewIsometric()
         Gui.SendMsgToActiveView("ViewFit")
     return plate
+
+
+def is_plate(part):
+    return (part.TypeId == "Part::Cut" and part.Base.TypeId == "Part::Box"
+            and part.Tool.TypeId == "Part::Compound" and len(part.Tool.Links) == 4)
+
+
+def plate_values(plate):
+    """Current sizes, read from the model (so manual edits are respected)."""
+    base, first = plate.Base, plate.Tool.Links[0]
+    return {"l": base.Length.Value, "w": base.Width.Value, "t": base.Height.Value,
+            "h": 2 * first.Radius.Value,
+            "e": first.Placement.Base.x - base.Placement.Base.x}
+
+
+def modify_plate(plate, changes):
+    """Change any of l, w, t, h, e on an existing plate as one Undo step."""
+    if not is_plate(plate):
+        raise ValueError(f"{plate.Label} is not a NEXCAD plate")
+    if set(changes) - set("lwthe"):
+        raise ValueError("A plate has l, w, t, h and e. It has no diameter d.")
+    new = {**plate_values(plate), **changes}
+    length, width, thickness, hole, edge = validate_plate(*(new[k] for k in "lwthe"))
+    doc, base, holes = plate.Document, plate.Base, plate.Tool.Links
+    name = base.Name
+    near_x = f"{name}.Placement.Base.x + {edge} mm"
+    far_x = f"{name}.Placement.Base.x + {name}.Length - {edge} mm"
+    near_y, far_y = f"{edge} mm", f"{name}.Width - {edge} mm"
+    doc.openTransaction("Modify plate")
+    try:
+        base.Length, base.Width, base.Height = length, width, thickness
+        holes[0].Radius = hole / 2  # the other three follow it
+        spots = ((near_x, near_y), (far_x, near_y), (near_x, far_y), (far_x, far_y))
+        for pin, (x, y) in zip(holes, spots):
+            pin.setExpression(".Placement.Base.x", x)
+            pin.setExpression(".Placement.Base.y", y)
+        doc.recompute()
+        expected = (length * width - math.pi * hole ** 2) * thickness
+        if not plate.Shape.isValid() or abs(plate.Shape.Volume - expected) > 0.01:
+            raise RuntimeError("The changed plate failed its volume check")
+    except Exception:
+        doc.abortTransaction()
+        doc.recompute()
+        raise
+    doc.commitTransaction()
+    return plate_values(plate)

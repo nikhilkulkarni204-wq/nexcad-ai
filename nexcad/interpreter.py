@@ -28,6 +28,35 @@ PROMPT = (
 FACTORS = {"": 1, "mm": 1, "cm": 10, "m": 1000, "inch": 25.4, "inches": 25.4, '"': 25.4}
 
 
+NOT_YET = {
+    "splines": r"splines?|spindles?", "keyways": r"key ?ways?|key ?slots?",
+    "threads": r"thread(s|ed)?", "grooves": r"groov(e|es|ed)",
+    "stepped shafts": r"steps?|stepped", "slots": r"slots?",
+    "chamfers": r"chamfer(s|ed)?", "fillets": r"fillet(s|ed)?",
+    "pockets": r"pockets?", "hollow parts": r"hollow|tubes?|bores?",
+    "gears": r"gears?|teeth", "tapers": r"taper(s|ed)?", "bends": r"bends?|bent",
+    "brackets": r"brackets?", "flanges or collars": r"flanges?|collars?",
+    "countersinks or counterbores": r"counter ?(sinks?|bores?|sunk)",
+}
+
+
+def check_supported(text):
+    """Stop before the model can silently drop a feature we cannot build."""
+    lower = text.lower()
+    missing = [name for name, words in NOT_YET.items()
+               if re.search(rf"\b({words})\b", lower)]
+    if missing:
+        raise ValueError(f"I can't make {', '.join(missing)} yet, so nothing was built.")
+
+
+def check_all_used(numbers):
+    """Every number typed must end up in the command."""
+    if numbers:
+        unused = ", ".join(f"{n:g}" for n in numbers)
+        raise ValueError(f"I could not use these numbers: {unused}. Nothing was "
+                         "built, so that no requirement is silently dropped.")
+
+
 def ask_model(text, prompt=PROMPT, schema=SCHEMA):
     body = json.dumps({
         "model": MODEL,
@@ -81,6 +110,7 @@ def check_reply(text, reply):
             raise ValueError(f"Could not find the {name} in your text. "
                              "State it with a number.")
         found.remove(match)  # one typed number cannot be used twice
+    check_all_used(found)
     if op == "modify":
         return "set", diameter, length
     return diameter, length
@@ -123,6 +153,7 @@ def check_plate(text, reply):
             raise ValueError(f"What {label} do you want? Add it and try again.")
     values = validate_plate(*values)
 
+    lower = re.sub(r"\b4\s+corners\b", "corners", lower)
     # remove the hole count, and copy a shared unit onto each part of A x B x C
     lower = re.sub(r"\b4\s*(?:x\s*)?(?=(?:\d+(?:\.\d+)?\s*mm\s+)?holes)", "", lower)
     lower = re.sub(r"(\d+(?:\.\d+)?)\s*x\s*(\d+(?:\.\d+)?)\s*x\s*(\d+(?:\.\d+)?)\s*(mm|cm|m|inches|inch)\b",
@@ -136,10 +167,65 @@ def check_plate(text, reply):
             raise ValueError(f"Could not find the {label} in your text. "
                              "State it with a number.")
         found.remove(match)
+    check_all_used(found)
     return ("plate", *values)
 
 
-def interpret(text):
+EDIT_NAMES = {"l": "length_mm", "w": "width_mm", "t": "thickness_mm",
+              "h": "hole_diameter_mm", "e": "edge_distance_mm"}
+EDIT_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "op": {"type": "string", "enum": ["edit", "unsupported"]},
+        **{name: {"type": ["number", "null"]} for name in EDIT_NAMES.values()},
+    },
+    "required": ["op", *EDIT_NAMES.values()],
+}
+EDIT_PROMPT = (
+    "The user is changing an existing rectangular plate with four corner holes. "
+    "op is 'edit' if they change its length, width, thickness, hole diameter or "
+    "edge distance (edge to hole centre); otherwise 'unsupported'. Fill only the "
+    "values they change and use null for all others. Give mm (1 cm = 10, "
+    "1 inch = 25.4). Never guess."
+)
+
+
+def check_edit(text, reply):
+    lower = text.lower()
+    if reply.get("op") != "edit":
+        raise ValueError("I can change a plate's length, width, thickness, hole "
+                         "diameter or edge distance.")
+    if re.search(r"\b(longer|shorter|thicker|thinner|wider|narrower|bigger|smaller|"
+                 r"more|less|by|double|twice|half|halve)\b", lower):
+        raise ValueError("Give the new size, for example 'make it 140 mm long'.")
+    if re.search(r"\bm\d+\b", lower):
+        raise ValueError("Give the hole diameter in mm instead of a thread size.")
+    found = [float(n) * FACTORS[u] for n, u in re.findall(
+        r'(\d+(?:\.\d+)?)\s*(?:(mm|cm|m|inches|inch|")(?![a-z]))?', lower)]
+    changes = {}
+    for key, name in EDIT_NAMES.items():
+        value = reply.get(name)
+        if value is None:
+            continue
+        value = validate_dimension(name[:-3], value)
+        options = [value, value / 2] if key == "h" and "radius" in lower else [value]
+        match = next((n for n in found if any(abs(n - o) < 1e-6 for o in options)), None)
+        if match is None:
+            raise ValueError("State each new size with a number.")
+        found.remove(match)
+        changes[key] = value
+    check_all_used(found)
+    if not changes:
+        raise ValueError("What should the new size be?")
+    return "edit", changes
+
+
+def interpret(text, plate_selected=False):
+    check_supported(text)
+    new_part = re.search(r"^\s*(create|add)\b|\b(a|new)\b.*\b(plate|shaft|rod|pin)\b",
+                         text.lower())
+    if plate_selected and not new_part:
+        return check_edit(text, ask_model(text, EDIT_PROMPT, EDIT_SCHEMA))
     if re.search(r"\bplate\b", text.lower()):
         return check_plate(text, ask_model(text, PLATE_PROMPT, PLATE_SCHEMA))
     return check_reply(text, ask_model(text))

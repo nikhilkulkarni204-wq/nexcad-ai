@@ -23,12 +23,19 @@ CASES = [
      "15 mm from each edge", ("plate", 120, 80, 6, 10, 15)),
     ("make a plate 100 x 60 mm with four 8 mm holes", None),
 ]
+CASES.append(("Design me a shaft of 300mm long 28 diemer on one end put 6 spindles of 80mm length 3 mm thickness and 4mm depth", None))
+PLATE_EDITS = [
+    ("make it 140 mm long", ("edit", {"l": 140})),
+    ("change the holes to 10 mm", ("edit", {"h": 10})),
+    ("make the plate 12 mm thick and 80 mm wide", ("edit", {"t": 12, "w": 80})),
+]
+CASES = [(t, e, False) for t, e in CASES] + [(t, e, True) for t, e in PLATE_EDITS]
 
 passed = 0
-for text, expected in CASES:
+for text, expected, plate_selected in CASES:
     start = time.time()
     try:
-        got, note = interpret(text), ""
+        got, note = interpret(text, plate_selected), ""
     except ValueError as error:
         got, note = None, str(error)
     ok = got == expected

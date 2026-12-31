@@ -5,7 +5,8 @@ import FreeCADGui as Gui
 from PySide import QtCore, QtWidgets
 
 from .commands import USAGE, parse_command, parse_plate, parse_set, plate_warning
-from .executor import create_plate, create_shaft, export_part, modify_shaft
+from .executor import (create_plate, create_shaft, export_part, is_plate,
+                       modify_plate, modify_shaft)
 from .interpreter import interpret
 
 PANEL_NAME = "NexcadPanel"
@@ -54,17 +55,28 @@ class CommandPanel(QtWidgets.QDockWidget):
         first = text.lower().split(" ")[0]
         if text and not (first in ("shaft", "set", "plate") and "=" in text):
             self.message.setText("Asking the local AI...")
-            self.job = WORKER.submit(interpret, text)
+            chosen = Gui.Selection.getSelection()
+            plate_selected = len(chosen) == 1 and is_plate(chosen[0])
+            self.job = WORKER.submit(interpret, text, plate_selected)
             self.timer.start(200)
             return
         try:
             if first == "set":
-                diameter, length = parse_set(text)
-                shaft = selected_part()
-                modify_shaft(shaft, diameter, length)
+                changes = parse_set(text)
+                part = selected_part()
+                if is_plate(part):
+                    now = modify_plate(part, changes)
+                    self.message.setText(
+                        "Changed {}: {l:g} x {w:g} x {t:g} mm, {h:g} mm holes, centres "
+                        "{e:g} mm from the edges. Ctrl+Z undoes it.".format(
+                            part.Label, **now) + plate_warning(now["h"], now["e"]))
+                    return
+                if set(changes) - {"d", "l"}:
+                    raise ValueError("A shaft only has d and l.")
+                modify_shaft(part, changes.get("d"), changes.get("l"))
                 self.message.setText(
-                    f"Changed {shaft.Label}: diameter {2 * shaft.Radius.Value:g} mm, "
-                    f"length {shaft.Height.Value:g} mm. Ctrl+Z undoes it.")
+                    f"Changed {part.Label}: diameter {2 * part.Radius.Value:g} mm, "
+                    f"length {part.Height.Value:g} mm. Ctrl+Z undoes it.")
                 return
             if first == "plate":
                 values = parse_plate(text)
@@ -97,6 +109,9 @@ class CommandPanel(QtWidgets.QDockWidget):
                 *result[1:])
             note = ("e is from each edge to the hole centre. Check, then press Run."
                     + plate_warning(result[4], result[5]))
+        elif result[0] == "edit":
+            command = "set" + "".join(f" {k}={v:.10g}" for k, v in result[1].items())
+            note = "Keep the plate selected, check the command, then press Run."
         elif result[0] == "set":
             command = "set" + "".join(
                 f" {key}={value:.10g}"

@@ -8,7 +8,7 @@ This is an early prototype made by a Mechanical Engineering student.
 
 - Create solid shafts, pins and rods
 - Create flat rectangular plates with four corner holes
-- Change the diameter or length of a selected shaft
+- Change the size of a selected shaft or plate
 - Export a selected part as STEP or STL
 - Ask for a missing dimension instead of guessing it
 
@@ -50,6 +50,7 @@ Type a sentence in the panel and press **Run**. The AI turns it into a short com
 | Plate | `make a 100 x 60 x 8 mm plate with four 8 mm holes, 10 mm from the edges` |
 | Change length | `make it 120 mm long` (select the shaft first) |
 | Change diameter | `change the diameter to 25` (select the shaft first) |
+| Change plate | `change the holes to 10 mm` (select the plate first) |
 
 For plates, the edge distance is measured from each edge to the hole centre.
 
@@ -66,7 +67,6 @@ plate l=100 w=60 t=8 h=8 e=10
 ## Limitations
 
 - Only shafts and four-hole plates are supported.
-- Plates cannot be changed by sentence yet.
 - Give the final size. "Make it 10 mm longer" is rejected.
 - The AI can misread a sentence, so always check the numbers before the second **Run**.
 - NEXCAD does **no strength or safety analysis**. Do not use a part in a real load-bearing application without proper engineering checks.
