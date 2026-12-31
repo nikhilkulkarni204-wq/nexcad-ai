@@ -31,6 +31,13 @@ CASES += [
      ("keyshaft", 20, 120, 6, 3.5, 30)),
     ("shaft 28 mm dia 300 long with a keyway", None),
 ]
+CASES += [
+    ("stepped shaft: 28 mm diameter for 200 mm, then 22 mm diameter for 100 mm",
+     ("steps", [(28, 200), (22, 100)])),
+    ("make a stepped shaft with 3 steps: 20 dia 40 long, 30 dia 100 long, 20 dia 40 long",
+     ("steps", [(20, 40), (30, 100), (20, 40)])),
+    ("stepped shaft 28 mm and 22 mm diameter", None),
+]
 PLATE_EDITS = [
     ("make it 140 mm long", ("edit", {"l": 140})),
     ("change the holes to 10 mm", ("edit", {"h": 10})),

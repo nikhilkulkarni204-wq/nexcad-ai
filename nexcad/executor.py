@@ -4,7 +4,7 @@ import math
 import FreeCAD as App
 
 from .commands import (validate_dimension, validate_keyway, validate_plate,
-                       validate_shaft)
+                       validate_shaft, validate_steps)
 
 
 GAP_MM = 10
@@ -218,6 +218,48 @@ def create_keyed_shaft(diameter, length, width, depth, key_length):
     if App.GuiUp:
         import FreeCADGui as Gui
         for part in (blank, slot, nose, tool):
+            part.ViewObject.Visibility = False
+        Gui.ActiveDocument.ActiveView.viewIsometric()
+        Gui.SendMsgToActiveView("ViewFit")
+    return shaft
+
+
+def create_stepped_shaft(sections):
+    """Coaxial cylinders stacked along Z. Upper sections follow length edits."""
+    sections = validate_steps(sections)
+    doc = App.ActiveDocument or App.newDocument("NexcadPart")
+    doc.openTransaction("Create stepped shaft")
+    try:
+        start = free_x(doc)
+        widest = max(d for d, _ in sections)
+        x = 0 if start is None else start + widest / 2
+        parts = []
+        for diameter, length in sections:
+            part = doc.addObject("Part::Cylinder", "Section")
+            part.Radius, part.Height = diameter / 2, length
+            part.Placement.Base.x = x
+            if parts:
+                below = parts[-1].Name
+                part.setExpression(".Placement.Base.z",
+                                   f"{below}.Placement.Base.z + {below}.Height")
+            parts.append(part)
+        shaft = doc.addObject("Part::MultiFuse", "SteppedShaft")
+        shaft.Shapes = parts
+        shaft.Refine = True
+        doc.recompute()
+        expected = sum(math.pi * (d / 2) ** 2 * l for d, l in sections)
+        if (not shaft.Shape.isValid() or len(shaft.Shape.Solids) != 1
+                or abs(shaft.Shape.Volume - expected) > 0.01):
+            raise RuntimeError("The stepped shaft failed its volume check")
+    except Exception:
+        doc.abortTransaction()
+        doc.recompute()
+        raise
+    doc.commitTransaction()
+
+    if App.GuiUp:
+        import FreeCADGui as Gui
+        for part in parts:
             part.ViewObject.Visibility = False
         Gui.ActiveDocument.ActiveView.viewIsometric()
         Gui.SendMsgToActiveView("ViewFit")

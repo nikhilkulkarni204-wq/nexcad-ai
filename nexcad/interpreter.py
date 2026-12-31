@@ -4,7 +4,7 @@ import re
 import urllib.request
 
 from .commands import (usual_key, validate_dimension, validate_keyway,
-                       validate_plate)
+                       validate_plate, validate_steps)
 
 MODEL = "qwen3.5:4b"
 URL = "http://localhost:11434/api/chat"
@@ -31,7 +31,7 @@ FACTORS = {"": 1, "mm": 1, "cm": 10, "m": 1000, "inch": 25.4, "inches": 25.4, '"
 
 NOT_YET = {
     "splines": r"splines?|spindles?", "threads": r"thread(s|ed)?", "grooves": r"groov(e|es|ed)",
-    "stepped shafts": r"steps?|stepped", "slots": r"slots?",
+    "slots": r"slots?",
     "chamfers": r"chamfer(s|ed)?", "fillets": r"fillet(s|ed)?",
     "pockets": r"pockets?", "hollow parts": r"hollow|tubes?|bores?",
     "gears": r"gears?|teeth", "tapers": r"taper(s|ed)?", "bends": r"bends?|bent",
@@ -268,9 +268,61 @@ def check_keyway(text, reply):
     return ("keyshaft", *values)
 
 
+STEP_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "op": {"type": "string", "enum": ["steps", "unsupported"]},
+        "sections": {"type": "array", "items": {
+            "type": "object",
+            "properties": {"diameter_mm": {"type": ["number", "null"]},
+                           "length_mm": {"type": ["number", "null"]}},
+            "required": ["diameter_mm", "length_mm"]}},
+    },
+    "required": ["op", "sections"],
+}
+STEP_PROMPT = (
+    "Extract a CAD request. op is 'steps' only for one new solid stepped shaft; "
+    "anything else is 'unsupported'. List each section in the order the user "
+    "gives it, with its own diameter and length. Give mm (1 cm = 10, "
+    "1 inch = 25.4). If the user did not state a value, use null. Never guess."
+)
+STEPPED = r"\b(stepped|steps?|then)\b"
+
+
+def check_steps(text, reply):
+    lower = text.lower()
+    if reply.get("op") != "steps":
+        raise ValueError("I can make a plain stepped shaft from solid sections.")
+    sections = [(s.get("diameter_mm"), s.get("length_mm")) for s in reply["sections"]]
+    if any(None in pair for pair in sections):
+        raise ValueError("Give both a diameter and a length for every section.")
+    sections = validate_steps(sections)
+    lower = re.sub(rf"\b{len(sections)}\s*(?=(steps?|sections?)\b)", "", lower)
+    found = [float(n) * FACTORS[u] for n, u in re.findall(
+        r'(\d+(?:\.\d+)?)\s*(?:(mm|cm|m|inches|inch|")(?![a-z]))?', lower)]
+    for diameter, length in sections:
+        for value, halves in ((diameter, "radius" in lower), (length, False)):
+            options = [value, value / 2] if halves else [value]
+            match = next((n for n in found
+                          if any(abs(n - o) < 1e-6 for o in options)), None)
+            if match is None:
+                raise ValueError("State the diameter and length of every section "
+                                 "with numbers.")
+            found.remove(match)
+    check_all_used(found)
+    return "steps", sections
+
+
 def interpret(text, plate_selected=False):
     keyed = re.search(KEYWAY + r"|\bkey ?(ways|slots)\b", text.lower())
     check_supported(re.sub(KEYWAY, "", text.lower()))
+    stepped = re.search(STEPPED, text.lower()) and not re.search(
+        r"\bplate\b", text.lower()) and not plate_selected
+    if keyed and stepped:
+        raise ValueError("I can't combine a keyway with steps yet, so nothing "
+                         "was built.")
+    if stepped:
+        return check_steps(text, ask_model(text, STEP_PROMPT, STEP_SCHEMA))
     if keyed:
         return check_keyway(text, ask_model(text, KEY_PROMPT, KEY_SCHEMA))
     new_part = re.search(r"^\s*(create|add)\b|\b(a|new)\b.*\b(plate|shaft|rod|pin)\b",

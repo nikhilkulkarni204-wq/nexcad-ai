@@ -8,6 +8,7 @@ This is an early prototype made by a Mechanical Engineering student.
 
 - Create solid shafts, pins and rods
 - Create a shaft with one keyway at one end
+- Create stepped shafts with 2 to 10 sections
 - Create flat rectangular plates with four corner holes
 - Change the size of a selected shaft or plate
 - Export a selected part as STEP or STL
@@ -50,6 +51,7 @@ Type a sentence in the panel and press **Run**. The AI turns it into a short com
 | Pin | `I need a pin of radius 4 and length 30` |
 | Plate | `make a 100 x 60 x 8 mm plate with four 8 mm holes, 10 mm from the edges` |
 | Keyway | `shaft 28 mm diameter, 300 mm long, with a keyway 8 mm wide, 4 mm deep, 50 mm long` |
+| Stepped shaft | `stepped shaft: 28 mm diameter for 200 mm, then 22 mm diameter for 100 mm` |
 | Change length | `make it 120 mm long` (select the shaft first) |
 | Change diameter | `change the diameter to 25` (select the shaft first) |
 | Change plate | `change the holes to 10 mm` (select the plate first) |
@@ -68,7 +70,7 @@ plate l=100 w=60 t=8 h=8 e=10
 
 ## Limitations
 
-- Only plain shafts, single-keyway shafts and four-hole plates are supported. Keyed shafts cannot be changed by sentence yet.
+- Only plain, stepped and single-keyway shafts and four-hole plates are supported. Stepped and keyed shafts cannot be changed by sentence yet.
 - Give the final size. "Make it 10 mm longer" is rejected.
 - The AI can misread a sentence, so always check the numbers before the second **Run**.
 - NEXCAD does **no strength or safety analysis**. Do not use a part in a real load-bearing application without proper engineering checks.

@@ -1,12 +1,14 @@
 """Command panel docked inside FreeCAD."""
+import re
 from concurrent.futures import ThreadPoolExecutor
 
 import FreeCADGui as Gui
 from PySide import QtCore, QtWidgets
 
 from .commands import (USAGE, key_note, parse_command, parse_keyway, parse_plate,
-                       parse_set, plate_warning)
-from .executor import (create_keyed_shaft, create_plate, create_shaft, export_part, is_plate,
+                       parse_set, parse_steps, plate_warning)
+from .executor import (create_keyed_shaft, create_plate, create_shaft, create_stepped_shaft,
+                       export_part, is_plate,
                        modify_plate, modify_shaft)
 from .interpreter import interpret
 
@@ -54,7 +56,9 @@ class CommandPanel(QtWidgets.QDockWidget):
         if self.job:
             return
         first = text.lower().split(" ")[0]
-        if text and not (first in ("shaft", "set", "plate") and "=" in text):
+        direct = (first in ("shaft", "set", "plate") and "=" in text
+                  or re.fullmatch(r"steps( +[\d.]+x[\d.]+)+", text.lower()))
+        if text and not direct:
             self.message.setText("Asking the local AI...")
             chosen = Gui.Selection.getSelection()
             plate_selected = len(chosen) == 1 and is_plate(chosen[0])
@@ -78,6 +82,14 @@ class CommandPanel(QtWidgets.QDockWidget):
                 self.message.setText(
                     f"Changed {part.Label}: diameter {2 * part.Radius.Value:g} mm, "
                     f"length {part.Height.Value:g} mm. Ctrl+Z undoes it.")
+                return
+            if first == "steps":
+                sections = parse_steps(text)
+                shaft = create_stepped_shaft(sections)
+                self.message.setText(
+                    f"Created {shaft.Label}: {len(sections)} sections, "
+                    f"{sum(l for _, l in sections):g} mm long. Shoulders are sharp; "
+                    "add fillets before any strength use.")
                 return
             if first == "plate":
                 values = parse_plate(text)
@@ -113,7 +125,10 @@ class CommandPanel(QtWidgets.QDockWidget):
         except Exception as error:
             self.message.setText(f"Not done: {error}")
             return
-        if result[0] == "keyshaft":
+        if result[0] == "steps":
+            command = "steps " + " ".join(f"{d:.10g}x{l:.10g}" for d, l in result[1])
+            note = "Diameter x length, from the bottom up. Check, then press Run."
+        elif result[0] == "keyshaft":
             command = "shaft d={:.10g} l={:.10g} kw={:.10g} kd={:.10g} kl={:.10g}".format(
                 *result[1:])
             note = ("Depth is from the outer surface. Check, then press Run."

@@ -151,3 +151,27 @@ def parse_keyway(text):
     if set(values) != set(KEY_KEYS):
         raise ValueError(f"All five values are needed. {KEY_USAGE}")
     return validate_keyway(*(values[k] for k in KEY_KEYS))
+
+
+STEP_USAGE = "Type: steps 28x200 22x100   (diameter x length, from the bottom up)"
+
+
+def validate_steps(sections):
+    """sections: [(diameter, length), ...] from the bottom up."""
+    if not 2 <= len(sections) <= 10:
+        raise ValueError("A stepped shaft needs 2 to 10 sections")
+    return [(validate_dimension("diameter", d), validate_dimension("length", l))
+            for d, l in sections]
+
+
+def parse_steps(text):
+    words = text.strip().lower().split()
+    if len(words) < 2 or words[0] != "steps":
+        raise ValueError(STEP_USAGE)
+    sections = []
+    for word in words[1:]:
+        match = re.fullmatch(r"(\d+(?:\.\d+)?)x(\d+(?:\.\d+)?)", word)
+        if not match:
+            raise ValueError(f"Cannot use '{word}'. {STEP_USAGE}")
+        sections.append((float(match[1]), float(match[2])))
+    return validate_steps(sections)
