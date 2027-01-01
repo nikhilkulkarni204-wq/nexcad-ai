@@ -5,6 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 import FreeCADGui as Gui
 from PySide import QtCore, QtWidgets
 
+from . import features
 from .commands import (USAGE, key_note, parse_command, parse_keyway, parse_plate,
                        parse_set, parse_steps, plate_warning)
 from .executor import (create_keyed_shaft, create_plate, create_shaft, create_stepped_shaft,
@@ -56,7 +57,7 @@ class CommandPanel(QtWidgets.QDockWidget):
         if self.job:
             return
         first = text.lower().split(" ")[0]
-        direct = (first in ("shaft", "set", "plate") and "=" in text
+        direct = (first in ("shaft", "set", "plate", *features.SPECS) and "=" in text
                   or re.fullmatch(r"steps( +[\d.]+x[\d.]+)+", text.lower()))
         if text and not direct:
             self.message.setText("Asking the local AI...")
@@ -82,6 +83,13 @@ class CommandPanel(QtWidgets.QDockWidget):
                 self.message.setText(
                     f"Changed {part.Label}: diameter {2 * part.Radius.Value:g} mm, "
                     f"length {part.Height.Value:g} mm. Ctrl+Z undoes it.")
+                return
+            if first in features.SPECS:
+                kind, values = features.parse(text)
+                part = features.create(kind, values)
+                self.message.setText(
+                    f"Created {part.Label}: {features.command(kind, values)} (mm). "
+                    "No strength or standards check was done.")
                 return
             if first == "steps":
                 sections = parse_steps(text)
@@ -125,7 +133,10 @@ class CommandPanel(QtWidgets.QDockWidget):
         except Exception as error:
             self.message.setText(f"Not done: {error}")
             return
-        if result[0] == "steps":
+        if result[0] == "feature":
+            command = features.command(*result[1:])
+            note = "Sizes in mm. Check, then press Run."
+        elif result[0] == "steps":
             command = "steps " + " ".join(f"{d:.10g}x{l:.10g}" for d, l in result[1])
             note = "Diameter x length, from the bottom up. Check, then press Run."
         elif result[0] == "keyshaft":

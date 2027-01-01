@@ -3,6 +3,7 @@ import json
 import re
 import urllib.request
 
+from . import features
 from .commands import (usual_key, validate_dimension, validate_keyway,
                        validate_plate, validate_steps)
 
@@ -30,12 +31,11 @@ FACTORS = {"": 1, "mm": 1, "cm": 10, "m": 1000, "inch": 25.4, "inches": 25.4, '"
 
 
 NOT_YET = {
-    "splines": r"splines?|spindles?", "threads": r"thread(s|ed)?", "grooves": r"groov(e|es|ed)",
+    "threads": r"thread(s|ed)?", "grooves": r"groov(e|es|ed)",
     "slots": r"slots?",
-    "chamfers": r"chamfer(s|ed)?", "fillets": r"fillet(s|ed)?",
-    "pockets": r"pockets?", "hollow parts": r"hollow|tubes?|bores?",
-    "gears": r"gears?|teeth", "tapers": r"taper(s|ed)?", "bends": r"bends?|bent",
-    "brackets": r"brackets?", "flanges or collars": r"flanges?|collars?",
+    "fillets": r"fillet(s|ed)?",
+    "pockets": r"pockets?", "gears": r"gears?|teeth", "tapers": r"taper(s|ed)?", "bends": r"bends?|bent",
+    "brackets": r"brackets?", "collars": r"collars?",
     "countersinks or counterbores": r"counter ?(sinks?|bores?|sunk)",
 }
 
@@ -57,7 +57,37 @@ def check_all_used(numbers):
                          "built, so that no requirement is silently dropped.")
 
 
+# "one" is left alone: "at one end" is not a dimension
+NUMBER_WORDS = {w: n for n, w in enumerate(
+    "two three four five six seven eight nine ten eleven twelve".split(), 2)}
+ROUND_WORDS = (" For a round part (shaft, rod, pin, bar), 'thick', 'thickness', "
+               "'wide', 'width', 'dia', '\u00d8' and misspellings of diameter all "
+               "mean diameter.")
+
+
+def normalize(text):
+    """Rewrite everyday wording so the model and the number check both see digits."""
+    text = text.lower()
+    text = re.sub(r"\bmilli ?met(re|er)s?\b", "mm", text)
+    text = re.sub(r"\bcenti ?met(re|er)s?\b", "cm", text)
+    text = re.sub(r"\bhalf (a )?met(re|er)\b", "500 mm", text)
+    text = re.sub(r"\ba met(re|er)\b", "1000 mm", text)
+    text = re.sub(r"\bmet(re|er)s?\b", "m", text)
+    text = re.sub(r"\b(" + "|".join(NUMBER_WORDS) + r")\b",
+                  lambda m: str(NUMBER_WORDS[m[1]]), text)
+    text = re.sub(r"(\d(?: ?(?:mm|cm|m))?) by (?=\d)", r"\1 x ", text)
+    # a unit written once after "A x B x C" belongs to all three
+    number = r"(\d+(?:\.\d+)?)"
+    text = re.sub(rf"{number}\s*x\s*{number}\s*x\s*{number}\s*(mm|cm|m|inches|inch)\b",
+                  r"\1 \4 x \2 \4 x \3 \4", text)
+    # do the unit maths here, not in the model
+    return re.sub(rf'{number}\s*(cm|m|inches|inch|")(?![a-z0-9])',
+                  lambda m: f"{float(m[1]) * FACTORS[m[2]]:.10g} mm", text)
+
+
 def ask_model(text, prompt=PROMPT, schema=SCHEMA):
+    if prompt not in (PLATE_PROMPT, EDIT_PROMPT):
+        prompt += ROUND_WORDS
     body = json.dumps({
         "model": MODEL,
         "messages": [{"role": "system", "content": prompt},
@@ -313,7 +343,68 @@ def check_steps(text, reply):
     return "steps", sections
 
 
+def name_diameter(text, plate_selected):
+    """On a round part 'thick' means diameter. The model reads it unreliably."""
+    if plate_selected or re.search(r"\bplate\b", text):
+        return text
+    return re.sub(r"\bthick(ness)?\b", "diameter", text)
+
+
+def check_feature(kind, text, reply):
+    lower = text.lower()
+    if reply.get("op") != kind:
+        raise ValueError(f"I can make one plain {kind} at a time. Nothing was built.")
+    if kind == "chamfer" and re.search(r"\b(one|single|1) (end|side)\b", lower):
+        raise ValueError("I can only chamfer both ends so far. Nothing was built.")
+    fields = features.SPECS[kind][1]
+    values = features.validate(kind, {k: reply.get(f) for k, (f, _) in fields.items()})
+    lower = re.sub(r"\b45 ?(degrees?|deg|\u00b0)", "", lower)
+    found = [float(n) * FACTORS[u] for n, u in re.findall(
+        r'(\d+(?:\.\d+)?)\s*(?:(mm|cm|m|inches|inch|")(?![a-z]))?', lower)]
+    for key, value in values.items():
+        if key == "b" and not value:
+            continue
+        halves = key in features.DIAMETER_KEYS and "radius" in lower
+        options = [value, value / 2] if halves else [value]
+        match = next((n for n in found if any(abs(n - o) < 1e-6 for o in options)), None)
+        if match is None:
+            raise ValueError(f"Could not find the {fields[key][1]} in your text. "
+                             "State it with a number.")
+        found.remove(match)
+    check_all_used(found)
+    return "feature", kind, values
+
+
+def ask_feature(kind, text):
+    fields = [f for f, _ in features.SPECS[kind][1].values()]
+    schema = {"type": "object",
+              "properties": {"op": {"type": "string", "enum": [kind, "unsupported"]},
+                             **{f: {"type": ["number", "null"]} for f in fields}},
+              "required": ["op", *fields]}
+    prompt = (f"Extract a CAD request. op is '{kind}' only for {features.SPECS[kind][2]} "
+              "Anything else is 'unsupported'. Values are in mm. If the user did not "
+              "state a value, use null. Never guess or calculate.")
+    return check_feature(kind, text, ask_model(text, prompt, schema))
+
+
 def interpret(text, plate_selected=False):
+    text = normalize(text)
+    kinds = features.kinds_in(text)
+    if kinds:
+        rest = text
+        for kind in kinds:
+            rest = re.sub(rf"\b({features.SPECS[kind][0]})\b", "", rest)
+        if "spline" in kinds:
+            rest = re.sub(r"\bteeth\b", "", rest)
+        check_supported(rest)
+        if len(kinds) > 1 or re.search(KEYWAY + r"|\b(stepped|plate)\b", text):
+            raise ValueError("I can't combine those features in one part yet, so "
+                             "nothing was built.")
+        return ask_feature(kinds[0], text)
+    text = name_diameter(text, plate_selected)
+    if (re.search(r"\bholes?\b", text) and not plate_selected
+            and not re.search(r"\bplate\b", text)):
+        raise ValueError("I can't make holes in shafts yet, so nothing was built.")
     keyed = re.search(KEYWAY + r"|\bkey ?(ways|slots)\b", text.lower())
     check_supported(re.sub(KEYWAY, "", text.lower()))
     stepped = re.search(STEPPED, text.lower()) and not re.search(
